@@ -1,0 +1,38 @@
+{
+  "name": "Duomu 扩展市场",
+  "extensions": [
+    {
+      "id": "github",
+      "version": "0.1.13",
+      "name": "GitHub",
+      "description": "在收件箱查看 GitHub 的 Review 请求、指派、CI 失败和其他动态，发表评论或发给 Duomu。",
+      "package": {
+        "url": "release:github-v0.1.13/github-0.1.13.tar.gz",
+        "sha256": "285c78e00d34a1b20c5daf5911f0e64a0cf397db039ac03fe03da6b0cf3858a9",
+        "size": 5313900
+      }
+    },
+    {
+      "id": "homeassistant",
+      "version": "0.1.5",
+      "name": "Home Assistant",
+      "description": "在工作台查看白名单设备和能耗指标，确认后控制获准的灯光和开关。",
+      "package": {
+        "url": "release:homeassistant-v0.1.5/homeassistant-0.1.5.tar.gz",
+        "sha256": "2a90a2d6712241fd43e8cf1c626fc1bebad8fbf0d3e0b3ae6c2377c858f00aaf",
+        "size": 5254363
+      }
+    },
+    {
+      "id": "lark-bot",
+      "version": "0.1.17",
+      "name": "飞书机器人",
+      "description": "将飞书自建应用机器人接入 Duomu，支持私聊、群提及、回复与私聊确认卡。",
+      "package": {
+        "url": "release:lark-bot-v0.1.17/lark-bot-0.1.17.tar.gz",
+        "sha256": "c74bf1f227f64a4561905b1282fdd35ff0b56cd74784d4e403f68193b879a968",
+        "size": 6539590
+      }
+    }
+  ]
+}

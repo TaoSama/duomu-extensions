@@ -86,6 +86,8 @@ def package(extension, output):
         notices = directory / "THIRD_PARTY_NOTICES"
         write_notices(extension, notices)
         files = {filename: extension / filename for filename in METADATA}
+        if (extension / "duomu-extension.json").is_file():
+            files["duomu-extension.json"] = extension / "duomu-extension.json"
         files.update(build_programs(extension, directory, manifest["runtime"]["command"]))
         files.update({"LICENSE": ROOT / "LICENSE", notices.name: notices})
         artifact = directory / name
@@ -122,9 +124,9 @@ def package_market(output, selected):
         entry = package(EXTENSIONS / name, output)
         entries[entry["id"]] = entry
     index["extensions"] = sorted(entries.values(), key=lambda entry: entry["id"])
-    (output / "collie-marketplace.json").write_text(
-        json.dumps(index, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
-    )
+    payload = json.dumps(index, indent=2, ensure_ascii=False) + "\n"
+    (output / "collie-marketplace.json").write_text(payload, encoding="utf-8")
+    (output / "duomu-marketplace.json").write_text(payload, encoding="utf-8")
 
 
 def main():

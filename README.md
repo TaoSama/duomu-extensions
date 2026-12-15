@@ -63,4 +63,4 @@ python3 scripts/package.py --output dist
 
 开发检查可用 `python3 -m unittest discover -s scripts` 运行发版脚本的回归测试。
 
-本地试用时，将压缩包解到运行 Duomu 的电脑上的 `COLLIE_HOME/ext/<扩展ID>/pkg/<版本>/`，让清单直接位于该目录内。在 Duomu「接入」中打开扩展后参照配置说明进行配对。
+本地试用时，将压缩包解到运行 Duomu 的电脑上的 `DUOMU_HOME/ext/<扩展ID>/pkg/<版本>/`，让清单直接位于该目录内。在 Duomu「接入」中打开扩展后参照配置说明进行配对。
