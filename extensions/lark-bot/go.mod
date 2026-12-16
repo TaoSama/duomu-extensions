@@ -1,4 +1,4 @@
-module github.com/TaoSama/collie-extensions/extensions/lark-bot
+module github.com/TaoSama/duomu-extensions/extensions/lark-bot
 
 go 1.24.13
 

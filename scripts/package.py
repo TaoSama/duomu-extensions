@@ -13,8 +13,11 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 EXTENSIONS = ROOT / "extensions"
-MANIFEST_NAME = "collie-extension.json"
-DUOMU_MANIFEST_NAME = "duomu-extension.json"
+MANIFEST_NAME = "duomu-extension.json"
+LEGACY_MANIFEST_NAME = "collie-extension.json"
+DUOMU_MANIFEST_NAME = MANIFEST_NAME
+INDEX_NAME = "duomu-marketplace.json"
+LEGACY_INDEX_NAME = "collie-marketplace.json"
 METADATA = (MANIFEST_NAME, "README.md", "icon.svg", "icon.LICENSE")
 MAX_FILE_BYTES = 96 * (1 << 20)
 MAX_PACKAGE_BYTES = 256 * (1 << 20)
@@ -80,23 +83,30 @@ def archive(path, files):
 
 
 def read_manifest(extension):
-    manifest = json.loads((extension / MANIFEST_NAME).read_text(encoding="utf-8"))
-    mirror = extension / DUOMU_MANIFEST_NAME
-    if mirror.is_file() and json.loads(mirror.read_text(encoding="utf-8")) != manifest:
-        raise ValueError(f"{extension.name}: {MANIFEST_NAME} and {DUOMU_MANIFEST_NAME} do not match")
-    return manifest
+    primary = extension / MANIFEST_NAME
+    legacy = extension / LEGACY_MANIFEST_NAME
+    if primary.is_file():
+        manifest = json.loads(primary.read_text(encoding="utf-8"))
+        if legacy.is_file() and json.loads(legacy.read_text(encoding="utf-8")) != manifest:
+            raise ValueError(f"{extension.name}: {MANIFEST_NAME} and {LEGACY_MANIFEST_NAME} do not match")
+        return manifest
+    return json.loads(legacy.read_text(encoding="utf-8"))
 
 
 def package(extension, output):
     manifest = read_manifest(extension)
     ext_id, version = manifest["id"], manifest["version"]
     name = f"{ext_id}-{version}.tar.gz"
-    with tempfile.TemporaryDirectory(prefix="collie-package-", dir=output) as temporary:
+    manifest_src = extension / MANIFEST_NAME
+    if not manifest_src.is_file():
+        manifest_src = extension / LEGACY_MANIFEST_NAME
+    with tempfile.TemporaryDirectory(prefix="duomu-package-", dir=output) as temporary:
         directory = Path(temporary)
         notices = directory / "THIRD_PARTY_NOTICES"
         write_notices(extension, notices)
-        files = {filename: extension / filename for filename in METADATA}
-        files[DUOMU_MANIFEST_NAME] = extension / MANIFEST_NAME
+        files = {filename: extension / filename for filename in METADATA if filename != MANIFEST_NAME}
+        files[MANIFEST_NAME] = manifest_src
+        files[LEGACY_MANIFEST_NAME] = manifest_src
         files.update(build_programs(extension, directory, manifest["runtime"]["command"]))
         files.update({"LICENSE": ROOT / "LICENSE", notices.name: notices})
         artifact = directory / name
@@ -126,7 +136,7 @@ def package(extension, output):
 
 
 def package_market(output, selected):
-    index = json.loads((ROOT / "collie-marketplace.json").read_text(encoding="utf-8"))
+    index = json.loads((ROOT / INDEX_NAME).read_text(encoding="utf-8"))
     entries = {entry["id"]: entry for entry in index["extensions"]}
     output.mkdir(parents=True, exist_ok=True)
     for name in selected:
@@ -134,14 +144,14 @@ def package_market(output, selected):
         entries[entry["id"]] = entry
     index["extensions"] = sorted(entries.values(), key=lambda entry: entry["id"])
     payload = json.dumps(index, indent=2, ensure_ascii=False) + "\n"
-    (output / "collie-marketplace.json").write_text(payload, encoding="utf-8")
-    (output / "duomu-marketplace.json").write_text(payload, encoding="utf-8")
+    (output / INDEX_NAME).write_text(payload, encoding="utf-8")
+    (output / LEGACY_INDEX_NAME).write_text(payload, encoding="utf-8")
 
 
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("-o", "--output", type=Path, default=ROOT / "dist")
-    available = sorted(path.parent.name for path in EXTENSIONS.glob("*/collie-extension.json"))
+    available = sorted(path.parent.name for path in EXTENSIONS.glob(f"*/{MANIFEST_NAME}"))
     cli.add_argument("-e", "--extension", action="append", choices=available,
                      help="package only this extension (repeatable, defaults to all)")
     args = cli.parse_args()

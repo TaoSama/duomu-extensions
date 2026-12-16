@@ -6,7 +6,7 @@ from threading import Event
 import unittest
 from unittest.mock import patch
 
-from update_market import DUOMU_INDEX_NAME, INDEX_NAME, update_market
+from update_market import INDEX_NAME, LEGACY_INDEX_NAME, update_market
 
 
 class UpdateMarketTest(unittest.TestCase):
@@ -26,7 +26,7 @@ class UpdateMarketTest(unittest.TestCase):
             manifest = {"id": ext_id, "version": "1.0.1"}
             directory = self.root / "extensions" / ext_id
             directory.mkdir(parents=True)
-            (directory / "collie-extension.json").write_text(json.dumps(manifest), encoding="utf-8")
+            (directory / "duomu-extension.json").write_text(json.dumps(manifest), encoding="utf-8")
             entries.append(dict(manifest, package={
                 "url": f"release:{ext_id}-v1.0.1/{ext_id}-1.0.1.tar.gz",
                 "sha256": "a" * 64,
@@ -52,15 +52,15 @@ class UpdateMarketTest(unittest.TestCase):
         update_market(self.root, self.candidate, "owner/market", ["first", "second"])
         self.assertEqual(json.loads(self.index.read_text(encoding="utf-8")), json.loads(self.proposed))
         self.assertEqual(
-            json.loads((self.root / DUOMU_INDEX_NAME).read_text(encoding="utf-8")),
+            json.loads((self.root / LEGACY_INDEX_NAME).read_text(encoding="utf-8")),
             json.loads(self.proposed),
         )
         self.assertEqual([call.args[0][3] for call in release_view.call_args_list],
                          ["first-v1.0.1", "second-v1.0.1"])
 
     @patch("update_market.subprocess.check_output")
-    def test_rejects_mismatched_duomu_manifest(self, release_view):
-        (self.root / "extensions" / "first" / "duomu-extension.json").write_text(
+    def test_rejects_mismatched_legacy_manifest(self, release_view):
+        (self.root / "extensions" / "first" / "collie-extension.json").write_text(
             '{"id":"first","version":"1.0.0"}', encoding="utf-8"
         )
         with self.assertRaisesRegex(ValueError, "do not match"):
@@ -87,7 +87,7 @@ class UpdateMarketTest(unittest.TestCase):
 
     @patch("update_market.subprocess.check_output")
     def test_rejects_an_index_built_before_the_current_manifest(self, release_view):
-        manifest = self.root / "extensions" / "second" / "collie-extension.json"
+        manifest = self.root / "extensions" / "second" / "duomu-extension.json"
         manifest.write_text('{"id":"second","version":"1.0.2"}', encoding="utf-8")
         release_view.return_value = self.release("first")
         with self.assertRaisesRegex(ValueError, "current manifest for second"):
@@ -149,7 +149,7 @@ class UpdateMarketTest(unittest.TestCase):
     def test_rejects_changes_while_verifying_release(self, verify):
         for changed in ("entry", "manifest"):
             with self.subTest(changed=changed):
-                manifest = self.root / "extensions/first/collie-extension.json"
+                manifest = self.root / "extensions/first/duomu-extension.json"
                 manifest.write_text('{"id":"first","version":"1.0.1"}', encoding="utf-8")
                 self.index.write_text(self.prior, encoding="utf-8")
                 updated = json.loads(self.prior)

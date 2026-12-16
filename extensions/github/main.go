@@ -24,7 +24,7 @@ const (
 	maxFrame    = 4 << 20
 )
 
-//go:embed collie-extension.json
+//go:embed duomu-extension.json
 var manifestJSON []byte
 
 var version = func() string {

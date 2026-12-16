@@ -1,4 +1,4 @@
-module github.com/TaoSama/collie-extensions/homeassistant
+module github.com/TaoSama/duomu-extensions/homeassistant
 
 go 1.24.13
 

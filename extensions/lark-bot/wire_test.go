@@ -11,7 +11,7 @@ import (
 )
 
 func TestNDJSONHandshakeAndNestedSecretsRPC(t *testing.T) {
-	manifestJSON, err := os.ReadFile("collie-extension.json")
+	manifestJSON, err := os.ReadFile("duomu-extension.json")
 	if err != nil {
 		t.Fatal(err)
 	}

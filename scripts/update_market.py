@@ -12,8 +12,9 @@ import tempfile
 from package import read_manifest
 
 ROOT = Path(__file__).resolve().parents[1]
-INDEX_NAME = "collie-marketplace.json"
-DUOMU_INDEX_NAME = "duomu-marketplace.json"
+INDEX_NAME = "duomu-marketplace.json"
+LEGACY_INDEX_NAME = "collie-marketplace.json"
+DUOMU_INDEX_NAME = INDEX_NAME
 
 
 def verify_release(repo, package):
@@ -73,7 +74,7 @@ def update_market(root, candidate_path, repo, selected):
         current["extensions"] = sorted(latest.values(), key=lambda entry: entry["id"])
         with tempfile.TemporaryDirectory(dir=root) as temporary:
             payload = json.dumps(current, indent=2, ensure_ascii=False) + "\n"
-            for name in (INDEX_NAME, DUOMU_INDEX_NAME):
+            for name in (INDEX_NAME, LEGACY_INDEX_NAME):
                 verified_index = Path(temporary) / name
                 verified_index.write_text(payload, encoding="utf-8")
                 verified_index.replace(root / name)

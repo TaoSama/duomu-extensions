@@ -8,7 +8,7 @@ import (
 )
 
 func TestNDJSONHandshakeReportsManifestVersion(t *testing.T) {
-	raw, err := os.ReadFile("collie-extension.json")
+	raw, err := os.ReadFile("duomu-extension.json")
 	if err != nil {
 		t.Fatal(err)
 	}

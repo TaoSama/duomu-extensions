@@ -1,3 +1,3 @@
-module github.com/TaoSama/collie-extensions/extensions/github
+module github.com/TaoSama/duomu-extensions/extensions/github
 
 go 1.24.13

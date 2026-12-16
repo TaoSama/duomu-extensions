@@ -19,7 +19,7 @@ const (
 	rpcTimeout      = 12 * time.Second
 )
 
-//go:embed collie-extension.json
+//go:embed duomu-extension.json
 var manifestJSON []byte
 
 var version = func() string {
