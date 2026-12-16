@@ -6,7 +6,7 @@ from threading import Event
 import unittest
 from unittest.mock import patch
 
-from update_market import INDEX_NAME, update_market
+from update_market import DUOMU_INDEX_NAME, INDEX_NAME, update_market
 
 
 class UpdateMarketTest(unittest.TestCase):
@@ -51,8 +51,22 @@ class UpdateMarketTest(unittest.TestCase):
         release_view.side_effect = [self.release("first"), self.release("second")]
         update_market(self.root, self.candidate, "owner/market", ["first", "second"])
         self.assertEqual(json.loads(self.index.read_text(encoding="utf-8")), json.loads(self.proposed))
+        self.assertEqual(
+            json.loads((self.root / DUOMU_INDEX_NAME).read_text(encoding="utf-8")),
+            json.loads(self.proposed),
+        )
         self.assertEqual([call.args[0][3] for call in release_view.call_args_list],
                          ["first-v1.0.1", "second-v1.0.1"])
+
+    @patch("update_market.subprocess.check_output")
+    def test_rejects_mismatched_duomu_manifest(self, release_view):
+        (self.root / "extensions" / "first" / "duomu-extension.json").write_text(
+            '{"id":"first","version":"1.0.0"}', encoding="utf-8"
+        )
+        with self.assertRaisesRegex(ValueError, "do not match"):
+            update_market(self.root, self.candidate, "owner/market", ["first"])
+        self.assertEqual(self.index.read_text(encoding="utf-8"), self.prior)
+        release_view.assert_not_called()
 
     @patch("update_market.subprocess.check_output")
     def test_leaves_index_in_place_when_second_asset_is_unverified(self, release_view):

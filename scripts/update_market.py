@@ -9,6 +9,8 @@ from pathlib import Path
 import subprocess
 import tempfile
 
+from package import read_manifest
+
 ROOT = Path(__file__).resolve().parents[1]
 INDEX_NAME = "collie-marketplace.json"
 DUOMU_INDEX_NAME = "duomu-marketplace.json"
@@ -39,11 +41,11 @@ def update_market(root, candidate_path, repo, selected):
         if ext_id not in proposed:
             raise ValueError(f"Generated index is missing {ext_id}")
         entry = proposed[ext_id]
-        manifest_path = root / "extensions" / ext_id / "collie-extension.json"
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        ext_dir = root / "extensions" / ext_id
+        manifest = read_manifest(ext_dir)
         if (manifest["id"], manifest["version"]) != (ext_id, entry["version"]):
             raise ValueError(f"Generated index does not match the current manifest for {ext_id}")
-        manifests[manifest_path] = manifest
+        manifests[ext_dir] = manifest
         prior = entries.get(ext_id)
         if prior == entry:
             continue
@@ -60,8 +62,8 @@ def update_market(root, candidate_path, repo, selected):
         fcntl.flock(directory, fcntl.LOCK_EX)
         current = json.loads(index_path.read_text(encoding="utf-8"))
         latest = {entry["id"]: entry for entry in current["extensions"]}
-        for path, manifest in manifests.items():
-            if json.loads(path.read_text(encoding="utf-8")) != manifest:
+        for ext_dir, manifest in manifests.items():
+            if read_manifest(ext_dir) != manifest:
                 raise ValueError(f"Manifest for {manifest['id']} changed during publication; retry")
         for ext_id in selected:
             entry = proposed[ext_id]

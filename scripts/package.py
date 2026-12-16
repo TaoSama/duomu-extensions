@@ -13,7 +13,9 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 EXTENSIONS = ROOT / "extensions"
-METADATA = ("collie-extension.json", "README.md", "icon.svg", "icon.LICENSE")
+MANIFEST_NAME = "collie-extension.json"
+DUOMU_MANIFEST_NAME = "duomu-extension.json"
+METADATA = (MANIFEST_NAME, "README.md", "icon.svg", "icon.LICENSE")
 MAX_FILE_BYTES = 96 * (1 << 20)
 MAX_PACKAGE_BYTES = 256 * (1 << 20)
 
@@ -77,8 +79,16 @@ def archive(path, files):
                         tar.addfile(info, contents)
 
 
+def read_manifest(extension):
+    manifest = json.loads((extension / MANIFEST_NAME).read_text(encoding="utf-8"))
+    mirror = extension / DUOMU_MANIFEST_NAME
+    if mirror.is_file() and json.loads(mirror.read_text(encoding="utf-8")) != manifest:
+        raise ValueError(f"{extension.name}: {MANIFEST_NAME} and {DUOMU_MANIFEST_NAME} do not match")
+    return manifest
+
+
 def package(extension, output):
-    manifest = json.loads((extension / "collie-extension.json").read_text(encoding="utf-8"))
+    manifest = read_manifest(extension)
     ext_id, version = manifest["id"], manifest["version"]
     name = f"{ext_id}-{version}.tar.gz"
     with tempfile.TemporaryDirectory(prefix="collie-package-", dir=output) as temporary:
@@ -86,8 +96,7 @@ def package(extension, output):
         notices = directory / "THIRD_PARTY_NOTICES"
         write_notices(extension, notices)
         files = {filename: extension / filename for filename in METADATA}
-        if (extension / "duomu-extension.json").is_file():
-            files["duomu-extension.json"] = extension / "duomu-extension.json"
+        files[DUOMU_MANIFEST_NAME] = extension / MANIFEST_NAME
         files.update(build_programs(extension, directory, manifest["runtime"]["command"]))
         files.update({"LICENSE": ROOT / "LICENSE", notices.name: notices})
         artifact = directory / name
