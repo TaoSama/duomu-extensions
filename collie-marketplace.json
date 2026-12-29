@@ -3,13 +3,13 @@
   "extensions": [
     {
       "id": "github",
-      "version": "0.1.13",
+      "version": "0.1.14",
       "name": "GitHub",
       "description": "在收件箱查看 GitHub 的 Review 请求、指派、CI 失败和其他动态，发表评论或发给 Duomu。",
       "package": {
-        "url": "release:github-v0.1.13/github-0.1.13.tar.gz",
-        "sha256": "285c78e00d34a1b20c5daf5911f0e64a0cf397db039ac03fe03da6b0cf3858a9",
-        "size": 5313900
+        "url": "release:github-v0.1.14/github-0.1.14.tar.gz",
+        "sha256": "158086fc345d43edc846a7599b5e81958d4b4f2d412f6d6fb3412ea7a06400a2",
+        "size": 5317765
       }
     },
     {
