@@ -4,7 +4,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 )
 
@@ -68,24 +67,19 @@ func TestGitHubHookAPIPages(t *testing.T) {
 
 func TestGitHubHookAPIDiagnostics(t *testing.T) {
 	fakeHookCLI(t)
-	for _, tc := range []struct{ stderr, cause, zh, en string }{
-		{"unknown flag: --slurp", "unknown flag: --slurp", "升级", "update"},
-		{"gh: Bad Gateway (HTTP 502)", "HTTP 502", "请求失败", "request failed"},
-		{"connection refused", "connection refused", "网络连接", "connection"},
-		{"gh: Forbidden (HTTP 403)", "HTTP 403", "权限", "permissions"},
-		{"API rate limit exceeded (HTTP 403)", "API rate limit exceeded", "请求过多", "rate limit"},
-		{"unrecognized ghp_private", "exit status 1", "重试", "retry"},
+	for _, tc := range []struct{ stderr, want string }{
+		{"unknown flag: --slurp", "请升级 GitHub CLI（unknown flag: --slurp）"},
+		{"gh: Bad Gateway (HTTP 502)", "GitHub 请求失败（HTTP 502）"},
+		{"connection refused", "请检查 GitHub 网络连接（connection refused）"},
+		{"gh: Forbidden (HTTP 403)", "请检查仓库和 webhook 权限（HTTP 403）"},
+		{"API rate limit exceeded (HTTP 403)", "GitHub 请求过多，请稍后重试（API rate limit exceeded）"},
+		{"unrecognized ghp_private", "GitHub webhook 同步失败，请重试（gh exit status 1）"},
 	} {
 		t.Setenv("DIAGNOSTIC", tc.stderr+"\ngh api --input - repos/private/hooks\nAuthorization: Bearer ghp_private")
 		var pages [][]githubListedHook
 		err := githubHookAPI(t.Context(), "GET", "repos/private/hooks", nil, &pages)
-		if err == nil || err.Error() != "gh api: "+tc.cause {
-			t.Fatalf("unsafe or missing cause: %v", err)
-		}
-		message := hookUserMessage(err)
-		if !strings.Contains(message, tc.zh) || !strings.Contains(message, tc.en) ||
-			strings.ContainsAny(message, "\r\n") || strings.Contains(message, "private") || strings.Contains(message, "--") {
-			t.Fatalf("unexpected user message: %q", message)
+		if err == nil || err.Error() != tc.want {
+			t.Fatalf("got %v, want %q", err, tc.want)
 		}
 	}
 }

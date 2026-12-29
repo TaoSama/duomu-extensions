@@ -457,7 +457,7 @@ exit 1
 	}
 	t.Setenv("PATH", dir)
 	err := githubHookAPI(t.Context(), "POST", "repos/org/repo/hooks", map[string]string{"secret": "sensitive"}, nil)
-	if err == nil || err.Error() != "gh api: HTTP 403" {
+	if err == nil || err.Error() != "请检查仓库和 webhook 权限（HTTP 403）" {
 		t.Fatalf("expected a safe authorization diagnostic, got %v", err)
 	}
 }
