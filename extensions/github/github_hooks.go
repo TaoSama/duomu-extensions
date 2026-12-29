@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"log"
 	"maps"
 	"net/http"
 	"net/url"
@@ -211,7 +213,7 @@ func (h *githubHooks) sync(ctx context.Context, client *githubClient, login stri
 	}
 	var problem error
 	for _, failed := range h.removeUnused(ctx, desired) {
-		problem = errors.Join(problem, fmt.Errorf("删除 %s 的 webhook：%s", failed.Repo, failed.Reason))
+		problem = errors.Join(problem, fmt.Errorf("%s webhook 删除失败 / deletion failed: %s", failed.Repo, failed.Reason))
 	}
 	if len(desired) == 0 {
 		return warning, problem
@@ -242,7 +244,7 @@ func (h *githubHooks) sync(ctx context.Context, client *githubClient, login stri
 	}
 	for repo := range desired {
 		if err := h.reconcileRepo(ctx, repo, endpoint, events); err != nil {
-			problem = errors.Join(problem, fmt.Errorf("%s 的 webhook：%w", repo, err))
+			problem = errors.Join(problem, fmt.Errorf("%s webhook: %s", repo, hookUserMessage(err)))
 		}
 	}
 	return warning, problem
@@ -264,7 +266,7 @@ func (h *githubHooks) removeUnused(ctx context.Context, desired map[string]bool)
 	for _, repo := range slices.Sorted(maps.Keys(h.records)) {
 		if !desired[repo] {
 			if err := h.reconcileRepo(ctx, repo, githubHookEndpoint{}, nil); err != nil {
-				failures = append(failures, githubCleanupFailure{Repo: repo, Reason: err.Error()})
+				failures = append(failures, githubCleanupFailure{Repo: repo, Reason: hookUserMessage(err)})
 			}
 		}
 	}
@@ -355,7 +357,7 @@ func githubHookAPI(ctx context.Context, method, path string, body, result any) e
 	defer cancel()
 	args := []string{"api", "--hostname", "github.com", "--method", method, path}
 	if method == "GET" {
-		args = append(args, "--paginate", "--slurp")
+		args = append(args, "--paginate")
 	}
 	var input []byte
 	if body != nil {
@@ -375,16 +377,80 @@ func githubHookAPI(ctx context.Context, method, path string, body, result any) e
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		// gh diagnostics can include the request URL or body. Return only a fixed message.
-		for _, status := range []string{"HTTP 401", "HTTP 403", "HTTP 404"} {
-			if strings.Contains(stderr.String(), status) {
-				return fmt.Errorf("GitHub 管理仓库 webhook 返回 %s，请确认仓库存在且账号有管理权限，并运行 gh auth refresh -h github.com -s admin:repo_hook", status)
+		return hookCommandError(stderr.String(), err)
+	}
+	if pages, ok := result.(*[][]githubListedHook); ok {
+		// gh --paginate can emit consecutive arrays. Never reconcile a partial list.
+		decoder := json.NewDecoder(bytes.NewReader(output))
+		var all [][]githubListedHook
+		for {
+			var page []githubListedHook
+			err := decoder.Decode(&page)
+			if err == io.EOF && len(all) > 0 {
+				*pages = all
+				return nil
 			}
+			if err != nil || page == nil {
+				return errHookResponse
+			}
+			all = append(all, page)
 		}
-		return errors.New("gh api 管理 GitHub webhook 失败")
 	}
 	if result != nil && json.Unmarshal(output, result) != nil {
-		return errors.New("无法读取 GitHub webhook 响应")
+		return errHookResponse
 	}
 	return nil
+}
+
+var errHookResponse = errors.New("无法读取 GitHub webhook 响应 / Invalid GitHub webhook response")
+
+type hookDiagnostic struct {
+	cause, message string
+}
+
+func (d *hookDiagnostic) Error() string { return "gh api: " + d.cause }
+
+func hookUserMessage(err error) string {
+	var diagnostic *hookDiagnostic
+	if errors.As(err, &diagnostic) {
+		log.Print(diagnostic)
+		return diagnostic.message
+	}
+	return err.Error()
+}
+
+// Only extract known diagnostics. stderr can echo credentials, URLs and request bodies.
+var hookHTTPStatus = regexp.MustCompile(`\bHTTP [45][0-9]{2}\b`)
+
+func hookCommandError(stderr string, err error) error {
+	if strings.Contains(stderr, "API rate limit exceeded") {
+		return &hookDiagnostic{"API rate limit exceeded", "GitHub 请求过多，请稍后重试 / GitHub rate limit reached, please retry later"}
+	}
+	if status := hookHTTPStatus.FindString(stderr); status != "" {
+		switch status {
+		case "HTTP 401", "HTTP 403", "HTTP 404":
+			return &hookDiagnostic{status,
+				"请检查仓库和 webhook 权限 / Check repository and webhook permissions (" + status + ")"}
+		}
+		return &hookDiagnostic{status, "GitHub webhook 请求失败 / GitHub webhook request failed (" + status + ")"}
+	}
+	for _, flag := range []string{"--hostname", "--method", "--paginate", "--input", "--slurp"} {
+		if cause := "unknown flag: " + flag; strings.Contains(stderr, cause) {
+			return &hookDiagnostic{cause, "请升级 GitHub CLI / Please update GitHub CLI"}
+		}
+	}
+	for _, cause := range []string{"connection refused", "no such host", "i/o timeout", "TLS handshake timeout", "certificate signed by unknown authority", "connection reset by peer"} {
+		if strings.Contains(stderr, cause) {
+			return &hookDiagnostic{cause, "请检查 GitHub 网络连接 / Check your connection to GitHub"}
+		}
+	}
+	if errors.Is(err, exec.ErrNotFound) {
+		return &hookDiagnostic{"gh not found", "请安装 GitHub CLI / Please install GitHub CLI"}
+	}
+	cause := "could not start gh"
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		cause = fmt.Sprintf("exit status %d", exit.ExitCode())
+	}
+	return &hookDiagnostic{cause, "GitHub webhook 同步失败，请重试 / GitHub webhook sync failed, please retry"}
 }

@@ -19,15 +19,16 @@ DUOMU_INDEX_NAME = INDEX_NAME
 
 def verify_release(repo, package):
     tag, name = package["url"].removeprefix("release:").split("/", 1)
+    # Older gh release view omits asset digests from its JSON projection.
     release = json.loads(subprocess.check_output(
-        ["gh", "release", "view", tag, "--repo", repo, "--json", "isDraft,assets"],
+        ["gh", "api", f"repos/{repo}/releases/tags/{tag}"],
         text=True,
     ))
-    if release["isDraft"]:
+    if release["draft"]:
         raise ValueError(f"Release {tag} is still a draft")
     asset = next((asset for asset in release["assets"] if asset["name"] == name), None)
     if (asset is None or asset["state"] != "uploaded" or asset["size"] != package["size"]
-            or asset["digest"] != f"sha256:{package['sha256']}"):
+            or asset.get("digest") != f"sha256:{package['sha256']}"):
         raise ValueError(f"Published asset {tag}/{name} does not match the index")
 
 

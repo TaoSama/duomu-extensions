@@ -44,7 +44,7 @@ class UpdateMarketTest(unittest.TestCase):
         }
 
     def release(self, ext_id):
-        return json.dumps({"isDraft": False, "assets": [self.asset(ext_id)]})
+        return json.dumps({"draft": False, "assets": [self.asset(ext_id)]})
 
     @patch("update_market.subprocess.check_output")
     def test_publishes_index_after_verifying_every_release(self, release_view):
@@ -55,8 +55,9 @@ class UpdateMarketTest(unittest.TestCase):
             json.loads((self.root / LEGACY_INDEX_NAME).read_text(encoding="utf-8")),
             json.loads(self.proposed),
         )
-        self.assertEqual([call.args[0][3] for call in release_view.call_args_list],
-                         ["first-v1.0.1", "second-v1.0.1"])
+        self.assertEqual([call.args[0] for call in release_view.call_args_list],
+                         [["gh", "api", f"repos/owner/market/releases/tags/{name}-v1.0.1"]
+                          for name in ("first", "second")])
 
     @patch("update_market.subprocess.check_output")
     def test_rejects_mismatched_legacy_manifest(self, release_view):
@@ -72,11 +73,12 @@ class UpdateMarketTest(unittest.TestCase):
     def test_leaves_index_in_place_when_second_asset_is_unverified(self, release_view):
         second = self.asset("second")
         cases = [
-            {"isDraft": True, "assets": [second]},
-            {"isDraft": False, "assets": []},
-            {"isDraft": False, "assets": [dict(second, state="new")]},
-            {"isDraft": False, "assets": [dict(second, size=122)]},
-            {"isDraft": False, "assets": [dict(second, digest="sha256:" + "b" * 64)]},
+            {"draft": True, "assets": [second]},
+            {"draft": False, "assets": []},
+            {"draft": False, "assets": [{k: v for k, v in second.items() if k != "digest"}]},
+            {"draft": False, "assets": [dict(second, state="new")]},
+            {"draft": False, "assets": [dict(second, size=122)]},
+            {"draft": False, "assets": [dict(second, digest="sha256:" + "b" * 64)]},
         ]
         for release in cases:
             with self.subTest(release=release):
@@ -126,7 +128,7 @@ class UpdateMarketTest(unittest.TestCase):
         verifying_first, verified_second = Event(), Event()
 
         def release(args, **kwargs):
-            ext_id = args[3].split("-v")[0]
+            ext_id = args[2].rsplit("/", 1)[1].split("-v")[0]
             if ext_id == "first":
                 verifying_first.set()
                 if not verified_second.wait(5):
@@ -185,7 +187,7 @@ class UpdateMarketTest(unittest.TestCase):
                     new_package = source["package"]
                     asset = dict(self.asset("first"), name=new_package["url"].rsplit("/", 1)[1],
                                  size=new_package["size"], digest="sha256:" + new_package["sha256"])
-                    release_view.return_value = json.dumps({"isDraft": False, "assets": [asset]})
+                    release_view.return_value = json.dumps({"draft": False, "assets": [asset]})
                 with self.assertRaisesRegex(ValueError, "bump the version"):
                     update_market(self.root, self.candidate, "owner/market", ["first"])
                 self.assertEqual(json.loads(self.index.read_text(encoding="utf-8")), original)

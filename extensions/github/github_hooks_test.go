@@ -457,7 +457,7 @@ exit 1
 	}
 	t.Setenv("PATH", dir)
 	err := githubHookAPI(t.Context(), "POST", "repos/org/repo/hooks", map[string]string{"secret": "sensitive"}, nil)
-	if err == nil || !strings.Contains(err.Error(), "gh auth refresh -h github.com -s admin:repo_hook") || strings.Contains(err.Error(), "payload") {
+	if err == nil || err.Error() != "gh api: HTTP 403" {
 		t.Fatalf("expected a safe authorization diagnostic, got %v", err)
 	}
 }
