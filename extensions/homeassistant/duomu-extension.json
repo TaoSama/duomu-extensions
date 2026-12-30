@@ -3,7 +3,7 @@
   "id": "homeassistant",
   "name": "Home Assistant",
   "label": "Home Assistant",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "description": "在工作台查看白名单设备和能耗指标，确认后控制获准的灯光和开关。",
   "icon": "icon.svg",
   "engines": {"collie_protocol": 1},
@@ -36,6 +36,14 @@
         "title": "Home Assistant 地址",
         "description": "填写 HTTPS 源地址。仅数字回环地址可使用 HTTP。",
         "default": "http://127.0.0.1:8123"
+      },
+      "web_url": {
+        "type": "string",
+        "title": "网页地址",
+        "description": "只用于打开和合并卡片，读数仍走上面的地址。",
+        "default": "",
+        "x-placeholder": "https://home.example.com",
+        "x-collie-only": true
       },
       "rooms": {
         "type": "string",
