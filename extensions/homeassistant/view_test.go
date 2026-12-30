@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -61,7 +62,7 @@ func TestDailyFigureCarriesItsDay(t *testing.T) {
 			if err := json.Unmarshal([]byte(tc.attributes), &state.Attributes); err != nil {
 				t.Fatal(err)
 			}
-			s := &session{config: c, status: wsReady, states: map[string]haState{fixtureSensor: state}}
+			s := &session{config: c, status: wsReady, zone: time.UTC, states: map[string]haState{fixtureSensor: state}}
 			if got := s.render().Sections[0].Rows[0].Detail; got != tc.detail {
 				t.Fatalf("detail = %q, want %q", got, tc.detail)
 			}
@@ -74,26 +75,38 @@ func TestDailyFigureCarriesItsDay(t *testing.T) {
 }
 
 func TestDayTotalNotInYetIsNoZero(t *testing.T) {
-	day := time.Date(2026, 12, 29, 0, 0, 0, 0, time.Local)
+	home, err := time.LoadLocation("Asia/Shanghai")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The computer runs on UTC, the home eight hours ahead of it.
+	local := time.Local
+	time.Local = time.UTC
+	t.Cleanup(func() { time.Local = local })
+	at := func(month time.Month, day, hour, minute int) time.Time {
+		return time.Date(2026, month, day, hour, minute, 0, 0, home).UTC()
+	}
 	for _, tc := range []struct {
 		name, value, class, date string
 		updated                  time.Time
 		want                     string
 	}{
-		{"placeholder the next morning", "0.0", "energy", "2026-12-29", day.Add(31 * time.Hour), noData},
-		{"last moment of the next day", "0", "energy", "2026-12-29", day.AddDate(0, 0, 2).Add(-time.Second), noData},
-		{"zero written again a day later", "0.0", "energy", "2026-12-29", day.AddDate(0, 0, 2), "0 kWh"},
-		{"total", "8.32", "energy", "2026-12-29", day.Add(31 * time.Hour), "8.32 kWh"},
-		{"live meter", "0.0", "energy", "", day.Add(31 * time.Hour), "0 kWh"},
-		{"no meter", "0.0", "precipitation", "2026-12-29", day.Add(31 * time.Hour), "0 kWh"},
+		{"placeholder the next morning", "0.0", "energy", "2026-12-29", at(12, 30, 7, 0), noData},
+		{"first minute of the next day", "0", "energy", "2026-12-29", at(12, 30, 0, 0), noData},
+		{"last minute of the next day", "0", "energy", "2026-12-29", at(12, 30, 23, 59), noData},
+		{"zero written again a day later", "0.0", "energy", "2026-12-29", at(12, 31, 0, 0), "0 kWh"},
+		{"zero of the running day", "0.0", "energy", "2026-12-30", at(12, 30, 7, 0), "0 kWh"},
+		{"last minute of the running day", "0.0", "energy", "2026-12-30", at(12, 30, 23, 59), "0 kWh"},
+		{"placeholder on New Year's Day", "0.0", "energy", "2026-12-31", at(12, 32, 0, 5), noData},
+		{"zero on New Year's Eve", "0.0", "energy", "2026-12-31", at(12, 31, 23, 55), "0 kWh"},
+		{"zero written again on January 2", "0.0", "energy", "2026-12-31", at(12, 33, 0, 5), "0 kWh"},
+		{"total", "8.32", "energy", "2026-12-29", at(12, 30, 7, 0), "8.32 kWh"},
+		{"live meter", "0.0", "energy", "", at(12, 30, 7, 0), "0 kWh"},
+		{"no meter", "0.0", "precipitation", "2026-12-29", at(12, 30, 7, 0), "0 kWh"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			state := haState{ID: fixtureSensor, Value: tc.value, Updated: tc.updated,
-				Attributes: stateAttributes{Class: tc.class, Date: dataDay(tc.date)}}
-			m := metric{ID: fixtureSensor, Label: "用电", Unit: "kWh", Trend: true, Snapshot: true}
-			s := &session{config: config{metrics: []metric{m}, sensors: map[string]metric{m.ID: m}}, status: wsReady,
-				states: map[string]haState{}, trends: map[string][]float64{}}
-			s.update(state)
+			s := dailySession(home)
+			s.update(dailyState(tc.value, tc.class, tc.date, tc.updated))
 			row := s.render().Sections[0].Rows[0]
 			if row.Value != tc.want {
 				t.Fatalf("value = %q, want %q", row.Value, tc.want)
@@ -101,9 +114,67 @@ func TestDayTotalNotInYetIsNoZero(t *testing.T) {
 			if tc.date != "" && row.Detail != "数据日期 · "+tc.date {
 				t.Fatalf("detail = %q", row.Detail)
 			}
+			missing := tc.want == noData
 			read, rpcErr := s.read("snapshot")
-			if missing := tc.want == noData; rpcErr != nil || missing != (read.Markdown == "") || missing != (len(s.trends[m.ID]) == 0) {
-				t.Fatalf("snapshot %+v, trend %v, error %v", read, s.trends[m.ID], rpcErr)
+			if rpcErr != nil || missing != (read.Markdown == "") || missing != (len(s.trends[fixtureSensor]) == 0) {
+				t.Fatalf("snapshot %+v, trend %v, error %v", read, s.trends[fixtureSensor], rpcErr)
+			}
+			if read, rpcErr = s.read("agent"); rpcErr != nil ||
+				missing != strings.Contains(read.Markdown, "用电："+noData+"（"+tc.date+"）") {
+				t.Fatalf("agent read %+v, error %v", read, rpcErr)
+			}
+		})
+	}
+}
+
+func dailySession(zone *time.Location) *session {
+	m := metric{ID: fixtureSensor, Label: "用电", Unit: "kWh", Trend: true, Share: true, Snapshot: true}
+	return &session{config: config{metrics: []metric{m}, sensors: map[string]metric{m.ID: m}}, status: wsReady,
+		zone: zone, states: map[string]haState{}, trends: map[string][]float64{}}
+}
+
+func dailyState(value, class, date string, updated time.Time) haState {
+	return haState{ID: fixtureSensor, Value: value, Updated: updated,
+		Attributes: stateAttributes{Class: class, Date: dataDay(date)}}
+}
+
+func TestConfirmedZeroJoinsTheTrendOnce(t *testing.T) {
+	s := dailySession(time.UTC)
+	morning := time.Date(2026, 12, 30, 7, 0, 0, 0, time.UTC)
+	for _, state := range []haState{
+		dailyState("8.32", "energy", "2026-12-28", morning.Add(-time.Hour)),
+		dailyState("0.0", "energy", "2026-12-29", morning),
+		dailyState("0.0", "energy", "2026-12-29", morning.AddDate(0, 0, 1)),
+		dailyState("0.0", "energy", "2026-12-29", morning.AddDate(0, 0, 1).Add(time.Hour)),
+	} {
+		s.update(state)
+	}
+	if got := s.trends[fixtureSensor]; !slices.Equal(got, []float64{8.32, 0}) {
+		t.Fatalf("trend = %v, want the total and one confirmed zero", got)
+	}
+}
+
+func TestDaysFollowHomeAssistantTimeZone(t *testing.T) {
+	local := time.Local
+	time.Local = time.UTC
+	t.Cleanup(func() { time.Local = local })
+	for _, tc := range []struct{ name, zone, want string }{
+		{"named", "Asia/Shanghai", "Asia/Shanghai"},
+		{"unknown", "Nowhere/Land", "UTC"},
+		{"none", "", "UTC"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixtureHA(t)
+			f.zone = tc.zone
+			s := newSession(t.Context(), fixtureApp(t, new(fixtureHost), f.url).config, fixtureToken)
+			t.Cleanup(s.close)
+			for range 2 {
+				if err := s.baseline(restReady); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if s.zone.String() != tc.want || s.zoned != (tc.want == tc.zone) {
+				t.Fatalf("zone = %v (known %v), want %s", s.zone, s.zoned, tc.want)
 			}
 		})
 	}

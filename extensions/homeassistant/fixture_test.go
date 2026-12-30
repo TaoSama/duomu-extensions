@@ -35,6 +35,7 @@ type fixtureHA struct {
 	noWS          bool
 	stallWS       chan struct{}
 	registry      json.RawMessage
+	zone          string
 	next          chan *fixtureStream
 	startupEvents []wsFrame
 }
@@ -45,7 +46,7 @@ type fixtureStream struct {
 }
 
 func newFixtureHA(t *testing.T) *fixtureHA {
-	f := &fixtureHA{t: t, states: make(map[string]haState), next: make(chan *fixtureStream, 8)}
+	f := &fixtureHA{t: t, zone: "Asia/Shanghai", states: make(map[string]haState), next: make(chan *fixtureStream, 8)}
 	f.registry = json.RawMessage(`{"sensor.example_energy":{"options":{"sensor":{"display_precision":1,"suggested_display_precision":3}}}}`)
 	f.set(fixtureLight, "off")
 	f.set(fixtureSwitch, "on")
@@ -102,6 +103,8 @@ func (f *fixtureHA) serve(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.Method == http.MethodGet && r.URL.Path == "/api/":
 		f.respond(w, map[string]string{"message": "API running."})
+	case r.Method == http.MethodGet && r.URL.Path == "/api/config":
+		f.respond(w, map[string]string{"time_zone": f.zone})
 	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/states/"):
 		s, ok := f.states[strings.TrimPrefix(r.URL.Path, "/api/states/")]
 		if !ok {

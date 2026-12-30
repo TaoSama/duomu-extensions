@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	_ "time/tzdata" // not every computer has the zones installed
 
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
@@ -141,24 +142,46 @@ func (d *dataDay) UnmarshalJSON(raw []byte) error {
 	return nil
 }
 
-// pending reports a day's meter total that has not come in. Such a sensor
-// opens the day before with 0 in the morning and writes the total later that
-// day. A 0 it writes again after that day is the total.
-func (s haState) pending() bool {
+// pending reports a day's meter total that has not come in: such a sensor
+// moves on to a finished day with 0 the next morning and writes the total
+// later that day. The 0 of a day still running, and one written again after
+// the next day, are readings. Days are those of zone, Home Assistant's own.
+func (s haState) pending(zone *time.Location) bool {
 	if s.Attributes.Class != "energy" || s.Attributes.Date == "" {
 		return false
 	}
 	if v, ok := metricNumber(s.Value); !ok || v != 0 {
 		return false
 	}
-	day, err := time.ParseInLocation(time.DateOnly, string(s.Attributes.Date), time.Local)
-	return err == nil && s.Updated.Before(day.AddDate(0, 0, 2))
+	day, err := time.ParseInLocation(time.DateOnly, string(s.Attributes.Date), zone)
+	return err == nil && !s.Updated.Before(day.AddDate(0, 0, 1)) && s.Updated.Before(day.AddDate(0, 0, 2))
 }
 
 type registryEntry struct {
 	Options struct {
 		Sensor sensorDisplayOptions `json:"sensor"`
 	} `json:"options"`
+}
+
+// zone is the time zone Home Assistant counts its days in, nil when it names
+// none that is known. Only a lost connection or a refused token is an error:
+// the readings are worth having without it.
+func (h *haClient) zone(ctx context.Context) (*time.Location, error) {
+	var config struct {
+		Zone string `json:"time_zone"`
+	}
+	err := h.request(ctx, http.MethodGet, "/api/config", nil, &config)
+	if errors.Is(err, errAuth) || errors.Is(err, errOffline) {
+		return nil, err
+	}
+	if err != nil || config.Zone == "" {
+		return nil, nil
+	}
+	zone, err := time.LoadLocation(config.Zone)
+	if err != nil {
+		return nil, nil
+	}
+	return zone, nil
 }
 
 func (h *haClient) state(ctx context.Context, id string) (haState, error) {

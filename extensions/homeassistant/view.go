@@ -93,7 +93,7 @@ func (s *session) render() view {
 	metrics := section{Title: "能耗与传感器"}
 	for _, m := range s.config.metrics {
 		state := s.states[m.ID]
-		item := row{Kind: "metric", Label: m.Label, Value: metricValue(m, state, s.sensorRegistry[m.ID].Options.Sensor)}
+		item := row{Kind: "metric", Label: m.Label, Value: s.metricLocked(m)}
 		if item.Value != noData || state.Attributes.Date != "" {
 			item.Detail = dataTime(state)
 		}
@@ -184,9 +184,17 @@ func dataTime(state haState) string {
 	return "数据时间 · " + state.Updated.Format(time.RFC3339)
 }
 
+func (s *session) metricLocked(m metric) string {
+	state := s.states[m.ID]
+	if state.pending(s.zone) {
+		return noData
+	}
+	return metricValue(m, state, s.sensorRegistry[m.ID].Options.Sensor)
+}
+
 func metricValue(m metric, state haState, registry sensorDisplayOptions) string {
 	value, ok := metricNumber(state.Value)
-	if !ok || state.pending() {
+	if !ok {
 		return noData
 	}
 	digits := -1
@@ -268,10 +276,14 @@ func (s *session) read(purpose string) (readResult, *rpcError) {
 			continue
 		}
 		state := s.states[m.ID]
-		value := metricValue(m, state, s.sensorRegistry[m.ID].Options.Sensor)
+		value := s.metricLocked(m)
 		if value == noData {
 			if purpose != "snapshot" {
-				appendLine(fmt.Sprintf("- %s：%s\n", escapeMarkdown(m.Label), noData), time.Time{})
+				line := fmt.Sprintf("- %s：%s\n", escapeMarkdown(m.Label), noData)
+				if day := state.Attributes.Date; day != "" {
+					line = fmt.Sprintf("- %s：%s（%s）\n", escapeMarkdown(m.Label), noData, day)
+				}
+				appendLine(line, time.Time{})
 			}
 			continue
 		}

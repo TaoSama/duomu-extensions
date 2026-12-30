@@ -42,7 +42,7 @@ func TestSessionStartupSubscribesBeforeOneBaseline(t *testing.T) {
 	if sensor.Value != freshSensor.Value || removed.Value != "" || !removed.Updated.Equal(removal.Event.Fired) || !slices.Equal(trend, []float64{12, 14}) {
 		t.Fatalf("queued events and baseline were not merged in revision order: sensor=%+v removal=%+v trend=%v", sensor, removed, trend)
 	}
-	checkStartupRequests(t, f, s.config.ids, []string{"GET /api/", "GET /api/websocket"})
+	checkStartupRequests(t, f, s.config.ids, []string{"GET /api/", "GET /api/websocket", "GET /api/config"})
 }
 
 func TestSessionStartupFallsBackWhenSubscriptionTimesOut(t *testing.T) {
@@ -72,7 +72,7 @@ func TestSessionStartupFallsBackWhenSubscriptionTimesOut(t *testing.T) {
 		}
 	})
 	waitUntil(t, func() bool { return s.render().Status == restReady && readHas(s, "snapshot", "12 kWh") })
-	checkStartupRequests(t, f, s.config.ids, []string{"GET /api/websocket", "GET /api/"})
+	checkStartupRequests(t, f, s.config.ids, []string{"GET /api/websocket", "GET /api/", "GET /api/config"})
 }
 
 func checkStartupRequests(t *testing.T, f *fixtureHA, ids, prefix []string) {

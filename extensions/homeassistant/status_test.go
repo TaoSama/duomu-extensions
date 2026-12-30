@@ -98,7 +98,8 @@ func TestSessionStopsAfterAuthorizationRejection(t *testing.T) {
 		requests int32
 	}{
 		{"REST probe", "/api/", http.StatusUnauthorized, 2},
-		{"REST entity fetch", "/api/states/" + fixtureLight, http.StatusForbidden, 3},
+		{"REST entity fetch", "/api/states/" + fixtureLight, http.StatusForbidden, 4},
+		{"REST time zone", "/api/config", http.StatusUnauthorized, 3},
 		{"WebSocket upgrade", "/api/websocket", http.StatusUnauthorized, 1},
 		{"WebSocket handshake", "/api/websocket", 0, 1},
 	} {
@@ -187,6 +188,10 @@ func TestBaselinePreservesNewerConcurrentReadback(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path == "/api/" {
 					w.WriteHeader(http.StatusOK)
+					return
+				}
+				if r.URL.Path == "/api/config" {
+					http.NotFound(w, r)
 					return
 				}
 				close(started)

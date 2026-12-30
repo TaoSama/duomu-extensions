@@ -46,12 +46,14 @@ type session struct {
 	states         map[string]haState
 	trends         map[string][]float64
 	sensorRegistry map[string]registryEntry
+	zone           *time.Location // Home Assistant's once known, until then the computer's
+	zoned          bool
 }
 
 func newSession(ctx context.Context, c config, token string) *session {
 	ctx, cancel := context.WithCancel(ctx)
 	return &session{ctx: ctx, cancel: cancel, config: c, ha: newHA(c.base, token),
-		status: connecting, states: make(map[string]haState), trends: make(map[string][]float64)}
+		status: connecting, zone: time.Local, states: make(map[string]haState), trends: make(map[string][]float64)}
 }
 
 func (s *session) close() {
@@ -97,7 +99,7 @@ func (s *session) recordLocked(state haState) bool {
 	if state.Updated.Before(prior.Updated) {
 		return false
 	}
-	if m := s.config.sensors[id]; m.Trend && state.Value != prior.Value && !state.pending() {
+	if m := s.config.sensors[id]; m.Trend && !state.pending(s.zone) && (state.Value != prior.Value || prior.pending(s.zone)) {
 		if v, ok := metricNumber(state.Value); ok {
 			points := s.trends[id]
 			if len(points) == maxTrend {
@@ -177,6 +179,14 @@ func (s *session) baseline(status connection) error {
 			return err
 		}
 	}
+	// Daily figures are the only ones that need it, and it hardly ever changes.
+	var zone *time.Location
+	if len(s.config.metrics) != 0 && (status == wsReady || !s.zoned) {
+		var err error
+		if zone, err = s.ha.zone(ctx); err != nil {
+			return err
+		}
+	}
 	s.mu.RLock()
 	before := maps.Clone(s.states)
 	s.mu.RUnlock()
@@ -193,6 +203,9 @@ func (s *session) baseline(status connection) error {
 	if s.status == needsAuth {
 		s.mu.Unlock()
 		return errAuth
+	}
+	if zone != nil {
+		s.zone, s.zoned = zone, true
 	}
 	for i, observed := range results {
 		id := s.config.ids[i]
