@@ -94,9 +94,8 @@ func (s *session) render() view {
 	for _, m := range s.config.metrics {
 		state := s.states[m.ID]
 		item := row{Kind: "metric", Label: m.Label, Value: metricValue(m, state, s.sensorRegistry[m.ID].Options.Sensor)}
-		if item.Value != noData {
-			item.Detail = "数据时间 · " + state.Updated.Format(time.RFC3339)
-
+		if item.Value != noData || state.Attributes.Date != "" {
+			item.Detail = dataTime(state)
 		}
 		metrics.Rows = append(metrics.Rows, item)
 	}
@@ -176,9 +175,18 @@ const (
 	fixedPointLimit       = 1e15
 )
 
+// dataTime says which day a daily figure counts, or when any other one was
+// taken. Duomu reads the end of it to name the day.
+func dataTime(state haState) string {
+	if day := state.Attributes.Date; day != "" {
+		return "数据日期 · " + string(day)
+	}
+	return "数据时间 · " + state.Updated.Format(time.RFC3339)
+}
+
 func metricValue(m metric, state haState, registry sensorDisplayOptions) string {
 	value, ok := metricNumber(state.Value)
-	if !ok {
+	if !ok || state.pending() {
 		return noData
 	}
 	digits := -1
@@ -267,7 +275,11 @@ func (s *session) read(purpose string) (readResult, *rpcError) {
 			}
 			continue
 		}
-		line := fmt.Sprintf("- %s：%s（%s）\n", escapeMarkdown(m.Label), escapeMarkdown(value), state.Updated.Format(time.RFC3339))
+		at := state.Updated.Format(time.RFC3339)
+		if day := state.Attributes.Date; day != "" {
+			at = string(day)
+		}
+		line := fmt.Sprintf("- %s：%s（%s）\n", escapeMarkdown(m.Label), escapeMarkdown(value), at)
 		if !appendLine(line, state.Updated) {
 			break
 		}

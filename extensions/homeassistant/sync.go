@@ -97,7 +97,7 @@ func (s *session) recordLocked(state haState) bool {
 	if state.Updated.Before(prior.Updated) {
 		return false
 	}
-	if m := s.config.sensors[id]; m.Trend && state.Value != prior.Value {
+	if m := s.config.sensors[id]; m.Trend && state.Value != prior.Value && !state.pending() {
 		if v, ok := metricNumber(state.Value); ok {
 			points := s.trends[id]
 			if len(points) == maxTrend {

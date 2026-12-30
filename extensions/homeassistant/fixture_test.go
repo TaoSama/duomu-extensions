@@ -111,11 +111,11 @@ func (f *fixtureHA) serve(w http.ResponseWriter, r *http.Request) {
 		f.respond(w, struct {
 			haState
 			Attributes struct {
-				sensorDisplayOptions
+				stateAttributes
 				FriendlyName string `json:"friendly_name"`
 			} `json:"attributes"`
 		}{s, struct {
-			sensorDisplayOptions
+			stateAttributes
 			FriendlyName string `json:"friendly_name"`
 		}{s.Attributes, "untrusted-attribute-" + fixtureToken}})
 	case r.Method == http.MethodPost && r.URL.Path == "/api/services/scene/apply":

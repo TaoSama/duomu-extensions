@@ -46,6 +46,69 @@ func TestMetricDisplayPrecision(t *testing.T) {
 	}
 }
 
+func TestDailyFigureCarriesItsDay(t *testing.T) {
+	updated := time.Date(2026, 12, 29, 23, 43, 0, 0, time.UTC)
+	for _, tc := range []struct{ name, attributes, detail, line string }{
+		{"daily figure", `{"date":"2026-12-28"}`, "数据日期 · 2026-12-28", "（2026-12-28）"},
+		{"no day", `{}`, "数据时间 · 2026-12-29T23:43:00Z", "（2026-12-29T23:43:00Z）"},
+		{"not a calendar day", `{"date":"2026-02-31"}`, "数据时间 · 2026-12-29T23:43:00Z", "（2026-12-29T23:43:00Z）"},
+		{"other text", `{"date":"last week"}`, "数据时间 · 2026-12-29T23:43:00Z", "（2026-12-29T23:43:00Z）"},
+		{"other type", `{"date":20261228,"display_precision":1}`, "数据时间 · 2026-12-29T23:43:00Z", "（2026-12-29T23:43:00Z）"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := config{metrics: []metric{{ID: fixtureSensor, Label: "用电", Unit: "kWh", Share: true}}}
+			state := haState{ID: fixtureSensor, Value: "8.32", Updated: updated}
+			if err := json.Unmarshal([]byte(tc.attributes), &state.Attributes); err != nil {
+				t.Fatal(err)
+			}
+			s := &session{config: c, status: wsReady, states: map[string]haState{fixtureSensor: state}}
+			if got := s.render().Sections[0].Rows[0].Detail; got != tc.detail {
+				t.Fatalf("detail = %q, want %q", got, tc.detail)
+			}
+			read, rpcErr := s.read("agent")
+			if rpcErr != nil || !strings.Contains(read.Markdown, tc.line) || !read.DataAt.Equal(updated) {
+				t.Fatalf("read = %+v, %v, want %q", read, rpcErr, tc.line)
+			}
+		})
+	}
+}
+
+func TestDayTotalNotInYetIsNoZero(t *testing.T) {
+	day := time.Date(2026, 12, 29, 0, 0, 0, 0, time.Local)
+	for _, tc := range []struct {
+		name, value, class, date string
+		updated                  time.Time
+		want                     string
+	}{
+		{"placeholder the next morning", "0.0", "energy", "2026-12-29", day.Add(31 * time.Hour), noData},
+		{"last moment of the next day", "0", "energy", "2026-12-29", day.AddDate(0, 0, 2).Add(-time.Second), noData},
+		{"zero written again a day later", "0.0", "energy", "2026-12-29", day.AddDate(0, 0, 2), "0 kWh"},
+		{"total", "8.32", "energy", "2026-12-29", day.Add(31 * time.Hour), "8.32 kWh"},
+		{"live meter", "0.0", "energy", "", day.Add(31 * time.Hour), "0 kWh"},
+		{"no meter", "0.0", "precipitation", "2026-12-29", day.Add(31 * time.Hour), "0 kWh"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			state := haState{ID: fixtureSensor, Value: tc.value, Updated: tc.updated,
+				Attributes: stateAttributes{Class: tc.class, Date: dataDay(tc.date)}}
+			m := metric{ID: fixtureSensor, Label: "用电", Unit: "kWh", Trend: true, Snapshot: true}
+			s := &session{config: config{metrics: []metric{m}, sensors: map[string]metric{m.ID: m}}, status: wsReady,
+				states: map[string]haState{}, trends: map[string][]float64{}}
+			s.update(state)
+			row := s.render().Sections[0].Rows[0]
+			if row.Value != tc.want {
+				t.Fatalf("value = %q, want %q", row.Value, tc.want)
+			}
+			if tc.date != "" && row.Detail != "数据日期 · "+tc.date {
+				t.Fatalf("detail = %q", row.Detail)
+			}
+			read, rpcErr := s.read("snapshot")
+			if missing := tc.want == noData; rpcErr != nil || missing != (read.Markdown == "") || missing != (len(s.trends[m.ID]) == 0) {
+				t.Fatalf("snapshot %+v, trend %v, error %v", read, s.trends[m.ID], rpcErr)
+			}
+		})
+	}
+}
+
 func TestViewAndSnapshotStayWithinProtocolBudget(t *testing.T) {
 	c := config{
 		devices: make(map[string]entity),
@@ -70,7 +133,7 @@ func TestViewAndSnapshotStayWithinProtocolBudget(t *testing.T) {
 	precision := displayPrecision(1)
 	for _, m := range c.metrics {
 		s.states[m.ID] = haState{ID: m.ID, Value: "1e200", Updated: now,
-			Attributes: sensorDisplayOptions{Display: &precision}}
+			Attributes: stateAttributes{sensorDisplayOptions: sensorDisplayOptions{Display: &precision}}}
 		for i := range maxTrend {
 			s.trends[m.ID] = append(s.trends[m.ID], math.MaxFloat64-float64(i)*1e299)
 		}

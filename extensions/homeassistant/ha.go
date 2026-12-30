@@ -91,10 +91,10 @@ func (h *haClient) request(ctx context.Context, method, path string, body, resul
 }
 
 type haState struct {
-	ID         string               `json:"entity_id"`
-	Value      string               `json:"state"`
-	Updated    time.Time            `json:"last_updated"`
-	Attributes sensorDisplayOptions `json:"attributes,omitzero"`
+	ID         string          `json:"entity_id"`
+	Value      string          `json:"state"`
+	Updated    time.Time       `json:"last_updated"`
+	Attributes stateAttributes `json:"attributes,omitzero"`
 	Context    struct {
 		ID string `json:"id"`
 	} `json:"context"`
@@ -117,6 +117,42 @@ func (p *displayPrecision) UnmarshalJSON(raw []byte) error {
 type sensorDisplayOptions struct {
 	Display   *displayPrecision `json:"display_precision,omitempty"`
 	Suggested *displayPrecision `json:"suggested_display_precision,omitempty"`
+}
+
+type stateAttributes struct {
+	sensorDisplayOptions
+	Class string  `json:"device_class,omitempty"`
+	Date  dataDay `json:"date,omitempty"`
+}
+
+// dataDay is the calendar day a daily figure counts ("2006-01-02"). The
+// attribute belongs to the integration: anything else it writes there is "".
+type dataDay string
+
+func (d *dataDay) UnmarshalJSON(raw []byte) error {
+	*d = ""
+	var text string
+	if json.Unmarshal(raw, &text) != nil {
+		return nil
+	}
+	if _, err := time.Parse(time.DateOnly, text); err == nil {
+		*d = dataDay(text)
+	}
+	return nil
+}
+
+// pending reports a day's meter total that has not come in. Such a sensor
+// opens the day before with 0 in the morning and writes the total later that
+// day. A 0 it writes again after that day is the total.
+func (s haState) pending() bool {
+	if s.Attributes.Class != "energy" || s.Attributes.Date == "" {
+		return false
+	}
+	if v, ok := metricNumber(s.Value); !ok || v != 0 {
+		return false
+	}
+	day, err := time.ParseInLocation(time.DateOnly, string(s.Attributes.Date), time.Local)
+	return err == nil && s.Updated.Before(day.AddDate(0, 0, 2))
 }
 
 type registryEntry struct {
