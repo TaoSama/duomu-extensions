@@ -267,6 +267,9 @@ func TestForbiddenTimeZoneKeepsRefreshingAndRequiresAuthOnlyOnRequiredRequests(t
 				if zone != time.UTC || zoned || light != "off" {
 					t.Fatalf("zone=%v zoned=%v light=%q, want UTC false off", zone, zoned, light)
 				}
+				if got := s.render().TimeZone; got != "" {
+					t.Fatalf("view.TimeZone = %q, want empty when /api/config returns 403", got)
+				}
 				if got := a.status().State; got != "ok" {
 					t.Fatalf("connector status = %q, want ok", got)
 				}
@@ -296,6 +299,26 @@ func TestForbiddenTimeZoneKeepsRefreshingAndRequiresAuthOnlyOnRequiredRequests(t
 		s.mu.RUnlock()
 		if zone.String() != "Asia/Shanghai" || !zoned {
 			t.Fatalf("zone=%v zoned=%v, want Asia/Shanghai true", zone, zoned)
+		}
+		if got := s.render().TimeZone; got != "Asia/Shanghai" {
+			t.Fatalf("view.TimeZone = %q, want Asia/Shanghai", got)
+		}
+	})
+
+	t.Run("omits time_zone on 500 or 404 config failure", func(t *testing.T) {
+		for _, status := range []int{http.StatusNotFound, http.StatusInternalServerError} {
+			f := newFixtureHA(t)
+			f.mu.Lock()
+			f.noWS = true
+			f.zoneStatus = status
+			f.mu.Unlock()
+			a := fixtureApp(t, new(fixtureHost), f.url)
+			authorizeFixture(t, a)
+			s := a.session.Load()
+			waitUntil(t, func() bool { return s.render().Status == restReady })
+			if got := s.render().TimeZone; got != "" {
+				t.Fatalf("status %d: view.TimeZone = %q, want empty", status, got)
+			}
 		}
 	})
 

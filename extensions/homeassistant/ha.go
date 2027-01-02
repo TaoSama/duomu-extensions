@@ -146,12 +146,18 @@ func (d *dataDay) UnmarshalJSON(raw []byte) error {
 	return nil
 }
 
+// dailyEnergy reports a day-total energy sensor whose date attribute names
+// the calendar day the reading belongs to.
+func (s haState) dailyEnergy() bool {
+	return s.Attributes.Class == "energy" && s.Attributes.Date != ""
+}
+
 // pending reports a day's meter total that has not come in: such a sensor
 // moves on to a finished day with 0 the next morning and writes the total
 // later that day. The 0 of a day still running, and one written again after
 // the next day, are readings. Days are those of zone, Home Assistant's own.
 func (s haState) pending(zone *time.Location) bool {
-	if s.Attributes.Class != "energy" || s.Attributes.Date == "" {
+	if !s.dailyEnergy() {
 		return false
 	}
 	if v, ok := metricNumber(s.Value); !ok || v != 0 {
@@ -182,7 +188,7 @@ func (h *haClient) zone(ctx context.Context) (*time.Location, error) {
 	if errors.Is(err, errAuth) || errors.Is(err, errOffline) {
 		return nil, err
 	}
-	if err != nil || config.Zone == "" {
+	if err != nil || config.Zone == "" || strings.EqualFold(config.Zone, "local") {
 		return nil, nil
 	}
 	zone, err := time.LoadLocation(config.Zone)

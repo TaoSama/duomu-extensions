@@ -13,6 +13,7 @@ type view struct {
 	Version   int        `json:"version"`
 	Status    connection `json:"status,omitempty"`
 	UpdatedAt time.Time  `json:"updated_at,omitzero"`
+	TimeZone  string     `json:"time_zone,omitempty"`
 	Sections  []section  `json:"sections"`
 }
 
@@ -22,12 +23,13 @@ type section struct {
 }
 
 type row struct {
-	Kind   string    `json:"kind"`
-	Label  string    `json:"label"`
-	Value  string    `json:"value,omitempty"`
-	Detail string    `json:"detail,omitempty"`
-	Trend  []float64 `json:"trend,omitempty"`
-	Action *button   `json:"action,omitempty"`
+	Kind    string    `json:"kind"`
+	Reading string    `json:"reading,omitempty"`
+	Label   string    `json:"label"`
+	Value   string    `json:"value,omitempty"`
+	Detail  string    `json:"detail,omitempty"`
+	Trend   []float64 `json:"trend,omitempty"`
+	Action  *button   `json:"action,omitempty"`
 }
 
 type button struct {
@@ -41,7 +43,10 @@ type readResult struct {
 	DataAt   time.Time `json:"data_at,omitzero"`
 }
 
-const noData = "暂无数据"
+const (
+	noData                  = "暂无数据"
+	dailyElectricityReading = "daily_electricity"
+)
 
 func panel(status connection) view {
 	return view{Version: 1, Status: status, Sections: []section{}}
@@ -53,6 +58,9 @@ func (s *session) render() view {
 	status, ready := s.connectionLocked()
 	out := panel(status)
 	out.UpdatedAt = s.updated
+	if s.zoned && s.zone != nil {
+		out.TimeZone = s.zone.String()
+	}
 	favorites := section{Title: "常用设备"}
 	ungrouped := section{Title: "设备"}
 	byRoom := make(map[string][]row)
@@ -94,6 +102,9 @@ func (s *session) render() view {
 	for _, m := range s.config.metrics {
 		state := s.states[m.ID]
 		item := row{Kind: "metric", Label: m.Label, Value: s.metricLocked(m)}
+		if state.dailyEnergy() {
+			item.Reading = dailyElectricityReading
+		}
 		if item.Value != noData || state.Attributes.Date != "" {
 			item.Detail = dataTime(state)
 		}

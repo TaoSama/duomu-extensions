@@ -111,6 +111,13 @@ func TestDayTotalNotInYetIsNoZero(t *testing.T) {
 			if row.Value != tc.want {
 				t.Fatalf("value = %q, want %q", row.Value, tc.want)
 			}
+			wantReading := ""
+			if tc.class == "energy" && tc.date != "" {
+				wantReading = dailyElectricityReading
+			}
+			if row.Reading != wantReading {
+				t.Fatalf("reading = %q, want %q", row.Reading, wantReading)
+			}
 			if tc.date != "" && row.Detail != "数据日期 · "+tc.date {
 				t.Fatalf("detail = %q", row.Detail)
 			}
@@ -158,10 +165,13 @@ func TestDaysFollowHomeAssistantTimeZone(t *testing.T) {
 	local := time.Local
 	time.Local = time.UTC
 	t.Cleanup(func() { time.Local = local })
-	for _, tc := range []struct{ name, zone, want string }{
-		{"named", "Asia/Shanghai", "Asia/Shanghai"},
-		{"unknown", "Nowhere/Land", "UTC"},
-		{"none", "", "UTC"},
+	for _, tc := range []struct{ name, zone, want, wantView string }{
+		{"named", "Asia/Shanghai", "Asia/Shanghai", "Asia/Shanghai"},
+		{"singapore", "Asia/Singapore", "Asia/Singapore", "Asia/Singapore"},
+		{"explicit utc", "UTC", "UTC", "UTC"},
+		{"local rejected", "Local", "UTC", ""},
+		{"unknown", "Nowhere/Land", "UTC", ""},
+		{"none", "", "UTC", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixtureHA(t)
@@ -173,10 +183,95 @@ func TestDaysFollowHomeAssistantTimeZone(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if s.zone.String() != tc.want || s.zoned != (tc.want == tc.zone) {
-				t.Fatalf("zone = %v (known %v), want %s", s.zone, s.zoned, tc.want)
+			if s.zone.String() != tc.want || s.zoned != (tc.wantView != "") {
+				t.Fatalf("zone = %v (known %v), want %s (view %q)", s.zone, s.zoned, tc.want, tc.wantView)
+			}
+			v := s.render()
+			if v.TimeZone != tc.wantView {
+				t.Fatalf("view.TimeZone = %q, want %q", v.TimeZone, tc.wantView)
+			}
+			raw, err := json.Marshal(v)
+			if err != nil {
+				t.Fatal(err)
+			}
+			hasField := strings.Contains(string(raw), `"time_zone"`)
+			if hasField != (tc.wantView != "") {
+				t.Fatalf("serialized time_zone present=%v, want %v: %s", hasField, tc.wantView != "", raw)
 			}
 		})
+	}
+}
+
+func TestDailyElectricityReadingEmittedOnlyForDatedEnergySensors(t *testing.T) {
+	home, err := time.LoadLocation("Asia/Singapore")
+	if err != nil {
+		t.Fatal(err)
+	}
+	local := time.Local
+	time.Local = time.UTC
+	t.Cleanup(func() { time.Local = local })
+	updated := time.Date(2027, 1, 3, 7, 30, 0, 0, home).UTC()
+	c := config{
+		metrics: []metric{
+			{ID: "sensor.daily_1", Label: "每日用电 1", Unit: "kWh"},
+			{ID: "sensor.daily_2", Label: "每日用电 2", Unit: "kWh"},
+			{ID: "sensor.daily_unavail", Label: "每日用电 3", Unit: "kWh"},
+			{ID: "sensor.live_meter", Label: "累计电量", Unit: "kWh"},
+			{ID: "sensor.battery", Label: "电池电量", Unit: "%"},
+			{ID: "sensor.rain", Label: "日降雨量", Unit: "mm"},
+		},
+	}
+	s := &session{
+		config: c,
+		status: wsReady,
+		zone:   home,
+		zoned:  true,
+		states: map[string]haState{
+			"sensor.daily_1": {
+				ID: "sensor.daily_1", Value: "0.0", Updated: updated,
+				Attributes: stateAttributes{Class: "energy", Date: "2027-01-02"},
+			},
+			"sensor.daily_2": {
+				ID: "sensor.daily_2", Value: "8.32", Updated: updated,
+				Attributes: stateAttributes{Class: "energy", Date: "2027-01-01"},
+			},
+			"sensor.daily_unavail": {
+				ID: "sensor.daily_unavail", Value: "unavailable", Updated: updated,
+				Attributes: stateAttributes{Class: "energy", Date: "2026-12-31"},
+			},
+			"sensor.live_meter": {
+				ID: "sensor.live_meter", Value: "128.5", Updated: updated,
+				Attributes: stateAttributes{Class: "energy"},
+			},
+			"sensor.battery": {
+				ID: "sensor.battery", Value: "68", Updated: updated,
+				Attributes: stateAttributes{Class: "battery"},
+			},
+			"sensor.rain": {
+				ID: "sensor.rain", Value: "12.5", Updated: updated,
+				Attributes: stateAttributes{Class: "precipitation", Date: "2027-01-02"},
+			},
+		},
+	}
+	v := s.render()
+	if v.TimeZone != "Asia/Singapore" {
+		t.Fatalf("view.TimeZone = %q, want Asia/Singapore", v.TimeZone)
+	}
+	rows := v.Sections[0].Rows
+	want := []struct {
+		reading, value, detail string
+	}{
+		{dailyElectricityReading, noData, "数据日期 · 2027-01-02"},
+		{dailyElectricityReading, "8.32 kWh", "数据日期 · 2027-01-01"},
+		{dailyElectricityReading, noData, "数据日期 · 2026-12-31"},
+		{"", "128.5 kWh", "数据时间 · " + updated.Format(time.RFC3339)},
+		{"", "68 %", "数据时间 · " + updated.Format(time.RFC3339)},
+		{"", "12.5 mm", "数据日期 · 2027-01-02"},
+	}
+	for i, w := range want {
+		if rows[i].Reading != w.reading || rows[i].Value != w.value || rows[i].Detail != w.detail {
+			t.Fatalf("row[%d] = %+v, want reading=%q value=%q detail=%q", i, rows[i], w.reading, w.value, w.detail)
+		}
 	}
 }
 
@@ -200,11 +295,12 @@ func TestViewAndSnapshotStayWithinProtocolBudget(t *testing.T) {
 	s := newSession(t.Context(), c, fixtureToken)
 	t.Cleanup(s.close)
 	s.status = wsReady
+	s.zone, s.zoned = time.UTC, true
 	now := time.Now().UTC()
 	precision := displayPrecision(1)
 	for _, m := range c.metrics {
 		s.states[m.ID] = haState{ID: m.ID, Value: "1e200", Updated: now,
-			Attributes: stateAttributes{sensorDisplayOptions: sensorDisplayOptions{Display: &precision}}}
+			Attributes: stateAttributes{sensorDisplayOptions: sensorDisplayOptions{Display: &precision}, Class: "energy", Date: "2027-01-02"}}
 		for i := range maxTrend {
 			s.trends[m.ID] = append(s.trends[m.ID], math.MaxFloat64-float64(i)*1e299)
 		}

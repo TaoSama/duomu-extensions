@@ -81,6 +81,8 @@ func (s *session) setStatusLocked(status connection) bool {
 		clear(s.sensorRegistry)
 		s.updated = time.Time{}
 		s.baselineAt = time.Time{}
+		s.zone = time.Local
+		s.zoned = false
 		s.cancel()
 	}
 	return true
