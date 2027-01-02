@@ -36,6 +36,7 @@ type fixtureHA struct {
 	stallWS       chan struct{}
 	registry      json.RawMessage
 	zone          string
+	zoneStatus    int
 	next          chan *fixtureStream
 	startupEvents []wsFrame
 }
@@ -104,6 +105,10 @@ func (f *fixtureHA) serve(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodGet && r.URL.Path == "/api/":
 		f.respond(w, map[string]string{"message": "API running."})
 	case r.Method == http.MethodGet && r.URL.Path == "/api/config":
+		if f.zoneStatus != 0 {
+			w.WriteHeader(f.zoneStatus)
+			return
+		}
 		f.respond(w, map[string]string{"time_zone": f.zone})
 	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/states/"):
 		s, ok := f.states[strings.TrimPrefix(r.URL.Path, "/api/states/")]

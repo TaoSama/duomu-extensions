@@ -233,3 +233,109 @@ func TestBaselinePreservesNewerConcurrentReadback(t *testing.T) {
 		})
 	}
 }
+
+func TestForbiddenTimeZoneKeepsRefreshingAndRequiresAuthOnlyOnRequiredRequests(t *testing.T) {
+	local := time.Local
+	time.Local = time.UTC
+	t.Cleanup(func() { time.Local = local })
+
+	t.Run("default zone on WebSocket and REST fallback", func(t *testing.T) {
+		for _, tc := range []struct {
+			name   string
+			noWS   bool
+			status connection
+			metric string
+		}{
+			{"WebSocket", false, wsReady, "12.0 kWh"},
+			{"REST fallback", true, restReady, "12 kWh"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				f := newFixtureHA(t)
+				f.mu.Lock()
+				f.noWS = tc.noWS
+				f.zoneStatus = http.StatusForbidden
+				f.mu.Unlock()
+				a := fixtureApp(t, new(fixtureHost), f.url)
+				authorizeFixture(t, a)
+				s := a.session.Load()
+				waitUntil(t, func() bool {
+					return s.render().Status == tc.status && readHas(s, "snapshot", tc.metric)
+				})
+				s.mu.RLock()
+				zone, zoned, light := s.zone, s.zoned, s.states[fixtureLight].Value
+				s.mu.RUnlock()
+				if zone != time.UTC || zoned || light != "off" {
+					t.Fatalf("zone=%v zoned=%v light=%q, want UTC false off", zone, zoned, light)
+				}
+				if got := a.status().State; got != "ok" {
+					t.Fatalf("connector status = %q, want ok", got)
+				}
+			})
+		}
+	})
+
+	t.Run("keeps last known zone when later reconnect gets 403", func(t *testing.T) {
+		f := newFixtureHA(t)
+		a := fixtureApp(t, new(fixtureHost), f.url)
+		authorizeFixture(t, a)
+		stream := f.stream(t)
+		s := a.session.Load()
+		waitUntil(t, func() bool { return s.render().Status == wsReady })
+
+		f.mu.Lock()
+		f.zoneStatus = http.StatusForbidden
+		f.mu.Unlock()
+		f.set(fixtureLight, "on")
+		close(stream.drop)
+		_ = f.stream(t)
+		waitUntil(t, func() bool {
+			return s.render().Status == wsReady && readHas(s, "agent", "开启")
+		})
+		s.mu.RLock()
+		zone, zoned := s.zone, s.zoned
+		s.mu.RUnlock()
+		if zone.String() != "Asia/Shanghai" || !zoned {
+			t.Fatalf("zone=%v zoned=%v, want Asia/Shanghai true", zone, zoned)
+		}
+	})
+
+	t.Run("still requires login when entity request returns 403", func(t *testing.T) {
+		var configHits, entityHits atomic.Int32
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/api/":
+				w.WriteHeader(http.StatusOK)
+			case "/api/websocket":
+				http.NotFound(w, r)
+			case "/api/config":
+				configHits.Add(1)
+				w.WriteHeader(http.StatusForbidden)
+			case "/api/states/" + fixtureLight:
+				entityHits.Add(1)
+				w.WriteHeader(http.StatusForbidden)
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		t.Cleanup(server.Close)
+		a := fixtureApp(t, new(fixtureHost), server.URL)
+		c := a.config
+		c.ids = []string{fixtureLight}
+		s := newSession(t.Context(), c, fixtureToken)
+		t.Cleanup(s.close)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			s.run()
+		}()
+		select {
+		case <-done:
+		case <-time.After(time.Second):
+			t.Fatal("session worker did not exit after required entity 403")
+		}
+		if got := s.render().Status; got != needsAuth || configHits.Load() != 1 || entityHits.Load() != 1 {
+			t.Fatalf("status = %q, config hits = %d, entity hits = %d, want %q, 1, 1",
+				got, configHits.Load(), entityHits.Load(), needsAuth)
+		}
+	})
+}

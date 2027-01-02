@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -20,10 +21,11 @@ import (
 const requestTimeout = 3 * time.Second
 
 var (
-	errOffline  = errors.New("Home Assistant 暂时无法连接")
-	errAuth     = errors.New("需要在「接入」重新授权")
-	errMissing  = errors.New("实体暂无数据")
-	errRejected = errors.New("Home Assistant 拒绝了请求")
+	errOffline   = errors.New("Home Assistant 暂时无法连接")
+	errAuth      = errors.New("需要在「接入」重新授权")
+	errForbidden = fmt.Errorf("%w", errAuth)
+	errMissing   = errors.New("实体暂无数据")
+	errRejected  = errors.New("Home Assistant 拒绝了请求")
 )
 
 type haClient struct {
@@ -72,8 +74,10 @@ func (h *haClient) request(ctx context.Context, method, path string, body, resul
 	}
 	defer resp.Body.Close()
 	switch resp.StatusCode {
-	case http.StatusUnauthorized, http.StatusForbidden:
+	case http.StatusUnauthorized:
 		return errAuth
+	case http.StatusForbidden:
+		return errForbidden
 	case http.StatusNotFound:
 		return errMissing
 	case http.StatusOK:
@@ -164,13 +168,17 @@ type registryEntry struct {
 }
 
 // zone is the time zone Home Assistant counts its days in, nil when it names
-// none that is known. Only a lost connection or a refused token is an error:
-// the readings are worth having without it.
+// none that is known. Only a lost connection or an unauthorised token is an
+// error: the readings are worth having without it, including when a gateway
+// refuses /api/config with 403.
 func (h *haClient) zone(ctx context.Context) (*time.Location, error) {
 	var config struct {
 		Zone string `json:"time_zone"`
 	}
 	err := h.request(ctx, http.MethodGet, "/api/config", nil, &config)
+	if errors.Is(err, errForbidden) {
+		return nil, nil
+	}
 	if errors.Is(err, errAuth) || errors.Is(err, errOffline) {
 		return nil, err
 	}
